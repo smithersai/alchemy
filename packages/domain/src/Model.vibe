@@ -34,6 +34,19 @@ import * as Telemetry from "./Telemetry.vibe"
 import * as View from "./View.vibe"
 import * as Watch from "./Watch.vibe"
 
+module durations {
+  import * as Duration from "effect/Duration"
+
+  /**
+   * A duration option in milliseconds.
+   * @throws {never} fromInputUnsafe throws only for an input its type admits
+   * but cannot parse; such an option is a defect, as it was.
+   */
+  export const durationMillis = (input: Duration.Input): number => Duration.toMillis(Duration.fromInputUnsafe(input))
+}
+
+import { durationMillis } from durations
+
 type Identifier<T> = T extends Context.Key<infer I, unknown> ? I : never
 
 /**
@@ -367,10 +380,10 @@ const build = <A, E, R>(
     // Policies, projections and sagas are built with the clients available, then hosted.
     const implementations = try Layer.build(policies).pipe(Effect.provide(hosts))
     for (const projection of definitions.projections) {
-      const implementation = Context.getUnsafe(
+      const implementation = try Effect.orDie(Effect.try({ try: () => Context.getUnsafe(
         implementations as Context.Context<unknown>,
         projection as Context.Key<unknown, Projection.Implementation<unknown>>,
-      )
+      ), catch: (e) => e }))
       const writes = (projection.definition.writes ?? []).map((stream) => streamStores.get(stream.streamName)!)
       projectionStores.set(
         projection.projectionName,
@@ -402,10 +415,10 @@ const build = <A, E, R>(
       )
     }
     for (const policy of definitions.policies) {
-      const handler = Context.getUnsafe(
+      const handler = try Effect.orDie(Effect.try({ try: () => Context.getUnsafe(
         implementations as Context.Context<unknown>,
         policy as Context.Key<unknown, Policy.Handler<unknown>>,
-      )
+      ), catch: (e) => e }))
       const kit = try Effect.orDie(Effect.try({ try: () => kernel.policyKit(policy, handler), catch: (e) => e }))
       policyStores.set(policy.policyName, try platform.policy(policy, kit))
     }
@@ -508,9 +521,9 @@ const aggregateClient = (
           meta,
           options.at !== undefined
             ? { at: DateTime.toEpochMillis(options.at) }
-            : { afterMillis: Duration.toMillis(Duration.fromInputUnsafe(options.after)) },
+            : { afterMillis: Duration.toMillis(try Effect.orDie(Effect.try({ try: () => Duration.fromInputUnsafe(options.after), catch: (e) => e }))) },
         )
-        return { commandId: meta.commandId, at: DateTime.makeUnsafe(at) }
+        return { commandId: meta.commandId, at: try Effect.orDie(Effect.try({ try: () => DateTime.makeUnsafe(at), catch: (e) => e })) }
       }).pipe(
         Effect.withSpan(
           `Domain.schedule ${aggregate.aggregateName}.${command._tag}`,
@@ -600,7 +613,7 @@ const viewHost = (
       Effect.retry({
         schedule: Schedule.spaced("25 millis"),
         times: Math.ceil(
-          Duration.toMillis(Duration.fromInputUnsafe(options?.timeout ?? "10 seconds")) / 25,
+          durationMillis(options?.timeout ?? "10 seconds") / 25,
         ),
       }),
       Effect.mapError(() =>
@@ -676,7 +689,7 @@ const waitUntil = <A>(
   check.pipe(
     Effect.retry({
       schedule: Schedule.spaced("25 millis"),
-      times: Math.ceil(Duration.toMillis(Duration.fromInputUnsafe(timeout ?? "10 seconds")) / 25),
+      times: Math.ceil(durationMillis(timeout ?? "10 seconds") / 25),
     }),
     Effect.mapError(onTimeout),
   )
