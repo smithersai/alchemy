@@ -54,19 +54,20 @@ export const makeCachedFunction = <A extends Array<any>, B, E, R>(
   const cache = new Map<string, Deferred.Deferred<B, E>>()
 
   return (...args: A): Effect.Effect<B, E, R> =>
-    Effect.suspend(() => {
-      const cacheKey = keyFn(args)
+    effect {
+      // The default key, JSON.stringify, throws for a BigInt or a cycle: a defect.
+      const cacheKey = try Effect.orDie(Effect.try({ try: () => keyFn(args), catch: (e) => e }))
       const existing = cache.get(cacheKey)
 
       // If there's already a deferred for this key, wait on it
       if (existing) {
-        return Deferred.await(existing)
+        return try Deferred.await(existing)
       }
 
       // Create a new deferred and store it. Only the call itself is
       // interruptible, so an interrupted first caller still settles its
       // waiters and evicts the key instead of leaving it pending forever.
-      return Effect.uninterruptibleMask((restore) =>
+      return try Effect.uninterruptibleMask((restore) =>
         effect {
           const deferred = try Deferred.make<B, E>()
           cache.set(cacheKey, deferred)
@@ -81,5 +82,5 @@ export const makeCachedFunction = <A extends Array<any>, B, E, R>(
           return try exit
         }
       )
-    })
+    }
 }

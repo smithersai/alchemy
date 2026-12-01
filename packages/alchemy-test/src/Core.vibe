@@ -5,7 +5,6 @@ import { AuthProviders } from "alchemy/Auth/AuthProvider"
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials"
 import { ProfileStoreLive } from "alchemy/Auth/Profile"
 import { withProfileOverride } from "alchemy/Auth/Resolve"
-import { userStage } from "alchemy/Cli/commands/flags"
 import { LoggingCli } from "alchemy/Cli/LoggingCli"
 import * as Contributions from "alchemy/Contributions"
 import * as AlchemyDeploy from "alchemy/Deploy"
@@ -14,7 +13,6 @@ import type { Input } from "alchemy/Input"
 import * as Interaction from "alchemy/Interaction"
 import * as RpcProviderProxy from "alchemy/Local/RpcProviderProxy"
 import * as RpcSpawner from "alchemy/Local/RpcSpawner"
-import { ALCHEMY_DEV } from "alchemy/Phase"
 import * as Plan from "alchemy/Plan"
 import type { ResourceSelection, SelectionOutput } from "alchemy/ResourceSelection"
 import {
@@ -68,6 +66,53 @@ module platform {
 }
 
 import { applyTestDevEnv, envVar } from platform
+
+// Synchronous reads of the test configuration. An invalid value is a defect
+// that fails the test file as it loads, so each read dies rather than fails.
+module config {
+  import { userStage } from "alchemy/Cli/commands/flags"
+  import { ALCHEMY_DEV } from "alchemy/Phase"
+  import * as Config from "effect/Config"
+  import * as Effect from "effect/Effect"
+  import type * as Option from "effect/Option"
+
+  /**
+   * Force every `Test.make` into (or out of) local-dev mode, regardless of
+   * the file's `dev` option. Unset leaves the option / `ALCHEMY_DEV` fallback
+   * in place. Accepts the usual truthy/falsey strings (`true`/`1`/`yes`/`on`,
+   * `false`/`0`/`no`/`off`).
+   */
+  export const ALCHEMY_TEST_DEV = Config.Boolean("ALCHEMY_TEST_DEV").pipe(Config.option)
+
+  /**
+   * The `ALCHEMY_TEST_DEV` override, if the env var is set.
+   * @throws {never} an invalid value is a defect.
+   */
+  export const alchemyTestDevOverride = (): Option.Option<boolean> =>
+    Effect.runSync(Effect.orDie(ALCHEMY_TEST_DEV))
+
+  /**
+   * The `ALCHEMY_DEV` flag.
+   * @throws {never} an invalid value is a defect.
+   */
+  export const alchemyDev = (): boolean => Effect.runSync(Effect.orDie(ALCHEMY_DEV))
+
+  /**
+   * `test_$USER`, or `test_unknown`.
+   * @throws {never} userStage cannot fail.
+   */
+  export const userTestStage = (): string => Effect.runSync(userStage("test"))
+
+  /**
+   * The key of the sidecar started for a profile and withheld env prefixes.
+   * @throws {never} JSON.stringify throws only for a BigInt or a cycle, and
+   * this array holds strings.
+   */
+  export const sidecarKey = (profile: string, omitEnv: ReadonlyArray<string>): string =>
+    JSON.stringify([profile, omitEnv])
+}
+
+import { ALCHEMY_TEST_DEV, alchemyDev, alchemyTestDevOverride, sidecarKey, userTestStage } from config
 
 /**
  * Configuration shared by every test in a file. Pass to `Test.make(...)`.
@@ -160,23 +205,14 @@ export const sidecarProxy = (options: { profile?: string; omitEnv?: ReadonlyArra
     ),
   )
 
-/**
- * Force every `Test.make` into (or out of) local-dev mode, regardless of
- * the file's `dev` option. Unset leaves the option / `ALCHEMY_DEV` fallback
- * in place. Accepts the usual truthy/falsey strings (`true`/`1`/`yes`/`on`,
- * `false`/`0`/`no`/`off`).
- */
-export const ALCHEMY_TEST_DEV = Config.Boolean("ALCHEMY_TEST_DEV").pipe(Config.option)
-
-/** The `ALCHEMY_TEST_DEV` override, if the env var is set. */
-export const alchemyTestDevOverride = (): Option.Option<boolean> => Effect.runSync(ALCHEMY_TEST_DEV)
+export { ALCHEMY_TEST_DEV, alchemyTestDevOverride }
 
 /** Resolve the effective `dev` flag: `ALCHEMY_TEST_DEV`, then options, then `ALCHEMY_DEV`. */
 export const resolveDev = (options: { dev?: boolean }): boolean => {
   const override = alchemyTestDevOverride()
   if (Option.isSome(override)) return override.value
   if (options.dev !== undefined) return options.dev
-  return Effect.runSync(ALCHEMY_DEV)
+  return alchemyDev()
 }
 
 /** Resolve the effective `sidecar` flag: defaults to the resolved `dev` flag. */
@@ -193,7 +229,7 @@ const sidecarOmitEnv = (options: MakeOptions): ReadonlyArray<string> =>
  * concurrent worktrees that share a cloud account.
  * Matches the CLI's `live_$USER` / `dev_$USER` per-developer isolation.
  */
-export const defaultStage = (): string => envVar("ALCHEMY_TEST_STAGE") || Effect.runSync(userStage("test"))
+export const defaultStage = (): string => envVar("ALCHEMY_TEST_STAGE") || userTestStage()
 
 /** File-level stage: a string override, otherwise {@link defaultStage}. */
 export const resolveStage = (options: { stage?: string }): string =>
@@ -263,7 +299,7 @@ export const makeSidecarHandle = <ROut = any>(
   const profile = options.profile ?? envVar("ALCHEMY_PROFILE") ?? ""
   const omitEnv = sidecarOmitEnv(options)
   // Files only share a sidecar when it was started with the same environment.
-  const key = JSON.stringify([profile, omitEnv])
+  const key = sidecarKey(profile, omitEnv)
   let singleton = sidecarSingletons.get(key)
   if (singleton === undefined) {
     singleton = {

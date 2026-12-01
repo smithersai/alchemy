@@ -275,21 +275,20 @@ export const decodeRpcResult = (
 // byte stream, embedding any failure as a trailing error marker.
 // ---------------------------------------------------------------------------
 
-const encodeStreamErrorMarker = (cause: Cause.Cause<unknown>): string => {
+const encodeStreamErrorMarker = (cause: Cause.Cause<unknown>): Effect.Effect<string> => {
   const failReason = cause.reasons.find(Cause.isFailReason)
   const error = failReason ? encodeRpcError(failReason.error) : undefined
-  return (
-    JSON.stringify(
-      {
-        _tag: StreamErrorTag,
-        error,
-      } satisfies RpcStreamErrorMarker,
-    ) + "\n"
-  )
+  const marker = { _tag: StreamErrorTag, error } satisfies RpcStreamErrorMarker
+  // JSON.stringify throws for a BigInt or a cycle: a defect of the stream.
+  return Effect.orDie(Effect.try({ try: () => JSON.stringify(marker) + "\n", catch: (e) => e }))
 }
 
+/** One NDJSON line. JSON.stringify throws for a BigInt or a cycle: a defect of the stream. */
+const encodeJsonLine = (value: unknown): Effect.Effect<string> =>
+  Effect.orDie(Effect.try({ try: () => JSON.stringify(value) + "\n", catch: (e) => e }))
+
 const appendStreamErrors = <R>(s: Stream.Stream<string, unknown, R>) =>
-  s.pipe(Stream.catchCause((cause) => cause.pipe(encodeStreamErrorMarker, Stream.succeed)))
+  s.pipe(Stream.catchCause((cause) => Stream.fromEffect(encodeStreamErrorMarker(cause))))
 
 export const toRpcStream = (stream: Stream.Stream<any, any, any>) =>
   Effect.suspend(() => {
@@ -321,7 +320,7 @@ export const toRpcStream = (stream: Stream.Stream<any, any, any>) =>
         encoding: "jsonl",
         body: toBody(
           body.pipe(
-            Stream.map((value) => JSON.stringify(value) + "\n"),
+            Stream.mapEffect(encodeJsonLine),
             appendStreamErrors,
             Stream.encodeText,
           ),
@@ -340,7 +339,7 @@ export const toRpcStream = (stream: Stream.Stream<any, any, any>) =>
             encoding: "jsonl",
             body: cause.pipe(
               encodeStreamErrorMarker,
-              Stream.succeed,
+              Stream.fromEffect,
               Stream.encodeText,
               Stream.toReadableStream(),
             ),
@@ -412,10 +411,8 @@ export const encodeRpcResponseStream = (
 ): Stream.Stream<Uint8Array, never, any> =>
   appendStreamErrors(
     stream.pipe(
-      Stream.map((value) =>
-        value instanceof Uint8Array
-          ? JSON.stringify({ _tag: BytesTag, b64: toBase64(value) }) + "\n"
-          : JSON.stringify(value) + "\n"
+      Stream.mapEffect((value) =>
+        value instanceof Uint8Array ? encodeJsonLine({ _tag: BytesTag, b64: toBase64(value) }) : encodeJsonLine(value)
       ),
     ),
   ).pipe(Stream.encodeText)
