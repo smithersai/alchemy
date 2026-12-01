@@ -73,14 +73,17 @@ export const make: Effect.Effect<
   let stopped = false
   let receive: Parameters<RpcServer.Protocol["Service"]["run"]>[0] | undefined
 
-  const heartbeat = yield* Effect.sync(() => {
-    const parser = serialization.makeUnsafe()
-    const ping = parser.encode(RpcMessage.constPing)
-    const pong = parser.encode(RpcMessage.constPong)
-    return typeof ping === "string" && typeof pong === "string"
-      ? new native.WebSocketRequestResponsePair(ping, pong)
-      : undefined
-  })
+  const heartbeat = yield* Effect.orDie(Effect.try({
+    try: () => {
+      const parser = serialization.makeUnsafe()
+      const ping = parser.encode(RpcMessage.constPing)
+      const pong = parser.encode(RpcMessage.constPong)
+      return typeof ping === "string" && typeof pong === "string"
+        ? new native.WebSocketRequestResponsePair(ping, pong)
+        : undefined
+    },
+    catch: (e) => e,
+  }))
   const existing = yield* inRuntime(state.getWebSocketAutoResponse())
   if (
     existing !== null
@@ -194,7 +197,7 @@ export const make: Effect.Effect<
   const send = (connection: Connection, response: RpcMessage.FromServerEncoded) =>
     Effect.gen(function*() {
       if (!byId.has(connection.id)) return
-      const encoded = yield* Effect.sync(() => connection.parser.encode(response))
+      const encoded = yield* Effect.orDie(Effect.try({ try: () => connection.parser.encode(response), catch: (e) => e }))
       // Buffered responses cannot be recovered after hibernation.
       if (encoded === undefined) return yield* close(connection.socket)
       yield* connection.socket.send(encoded)
@@ -295,9 +298,10 @@ export const make: Effect.Effect<
       yield* ready.await
       const connection = bySocket.get(socket.ws)
       if (connection === undefined || receive === undefined) return yield* close(socket)
-      const messages = yield* Effect.sync(() =>
-        connection.parser.decode(typeof message === "string" ? message : new Uint8Array(message))
-      )
+      const messages = yield* Effect.orDie(Effect.try({
+        try: () => connection.parser.decode(typeof message === "string" ? message : new Uint8Array(message)),
+        catch: (e) => e,
+      }))
       // The serializer owns the envelopes; RpcServer validates payloads and schemas.
       const requests = messages as ReadonlyArray<RpcMessage.FromClientEncoded>
       let hasRequests = false

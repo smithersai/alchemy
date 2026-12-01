@@ -1,3 +1,6 @@
+import { encodeComponent } from "alchemy/Util/UriText"
+import { stringifyData } from "alchemy/Util/JsonText"
+import { reveal } from "alchemy/Util/Redaction"
 import * as durableObjectsApi from "@distilled.cloud/cloudflare/durable-objects"
 import * as rulesets from "@distilled.cloud/cloudflare/rulesets"
 import * as workers from "@distilled.cloud/cloudflare/workers"
@@ -1109,7 +1112,7 @@ const resolveMetadataHashValue = (value: unknown): Effect.Effect<MetadataHashVal
     if (Effect.isEffect(value)) {
       return undefined
     }
-    const resolved = Redacted.isRedacted(value) ? Redacted.value(value) : value
+    const resolved = Redacted.isRedacted(value) ? reveal(value) : value
 
     if (
       resolved === null
@@ -2460,7 +2463,7 @@ export const LiveWorkerProvider = () =>
        */
       const secretTextFromEnvValue = (value: unknown): string | undefined => {
         if (Redacted.isRedacted(value)) {
-          const inner = Redacted.value(value)
+          const inner = reveal(value)
           return typeof inner === "string" ? inner : undefined
         }
         if (isRedactedMarker(value) && typeof value.value === "string") {
@@ -3450,7 +3453,7 @@ export const LiveWorkerProvider = () =>
           .reduce((acc, file) => acc + file.size, 0) ?? 0
         const sizeKB = size / 1024
         const sizeMB = sizeKB / 1024
-        const bundleSize = `${sizeKB > 1024 ? `${sizeMB.toFixed(2)} MB` : `${sizeKB.toFixed(2)} KB`}`
+        const bundleSize = `${sizeKB > 1024 ? `${try Effect.orDie(Effect.try({ try: () => sizeMB.toFixed(2), catch: (e) => e }))} MB` : `${try Effect.orDie(Effect.try({ try: () => sizeKB.toFixed(2), catch: (e) => e }))} KB`}`
         try session.note(`Uploading worker (${bundleSize}) ...`, { kind: "status" })
 
         // Read existing worker settings for migration tracking
@@ -3767,14 +3770,14 @@ export const LiveWorkerProvider = () =>
 
         try Effect.logInfo(
           `Cloudflare Worker put: durable object reconciliation ${
-            JSON.stringify({
+            try Effect.orDie(Effect.try({ try: () => JSON.stringify({
               oldDoClassNameByLogicalId,
               currentDoClassNameByLogicalId,
               deletedClasses,
               renamedClasses,
               transferredClasses,
               newSqliteClasses,
-            })
+            }), catch: (e) => e }))
           }`,
         )
 
@@ -4660,7 +4663,7 @@ export const LiveWorkerProvider = () =>
           const domainKey = (d: ResolvedWorkerDomain | undefined) =>
             d === undefined
               ? ""
-              : JSON.stringify([
+              : stringifyData([
                 d.name,
                 d.aliases,
                 [...d.redirects].sort(),
@@ -4963,7 +4966,7 @@ export const LiveWorkerProvider = () =>
           try validateWorkerTags(name, tags, alchemyTags.length)
           try Effect.logInfo(`Cloudflare Worker precreate: starting ${name}`)
           try Effect.logInfo(
-            `Cloudflare Worker precreate: durable objects ${JSON.stringify(durableObjects)}`,
+            `Cloudflare Worker precreate: durable objects ${stringifyData(durableObjects)}`,
           )
           const existingSettings = try getScriptSettings(
             accountId,
@@ -5377,7 +5380,7 @@ export const LiveWorkerProvider = () =>
           )
           try Effect.logInfo(`Cloudflare Worker reconcile: starting ${name}`)
           try Effect.logInfo(
-            `Cloudflare Worker reconcile: durable objects ${JSON.stringify(durableObjects)}`,
+            `Cloudflare Worker reconcile: durable objects ${try Effect.orDie(Effect.try({ try: () => JSON.stringify(durableObjects), catch: (e) => e }))}`,
           )
 
           const dispatchNamespace = resolveNamespaceName(news.namespace)
@@ -5419,14 +5422,14 @@ export const LiveWorkerProvider = () =>
           )
           try Effect.logInfo(
             `Cloudflare Worker reconcile: existing durable object tags ${
-              JSON.stringify(
+              stringifyData(
                 (existingSettings?.tags ?? []).filter(isDurableObjectTag),
               )
             }`,
           )
           try Effect.logInfo(
             `Cloudflare Worker reconcile: previous durable object tags ${
-              JSON.stringify(
+              stringifyData(
                 (output?.tags ?? []).filter(isDurableObjectTag),
               )
             }`,
@@ -5946,7 +5949,7 @@ const makePlaceholderScript = (doClasses: readonly string[]) => {
   if (doClasses.length === 0) return worker
   return `import { DurableObject } from "cloudflare:workers";
 
-const alchemyResetReason = ${JSON.stringify(placeholderResetReason)};
+const alchemyResetReason = ${stringifyData(placeholderResetReason)};
 class AlchemyPlaceholderDurableObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -6090,8 +6093,8 @@ export function encodeDurableObjectTags(
     .sort((a, b) => a.logicalId.localeCompare(b.logicalId))
     .map(({ logicalId, className }) =>
       logicalId === className
-        ? encodeURIComponent(className)
-        : `${encodeURIComponent(logicalId)}=${encodeURIComponent(className)}`
+        ? encodeComponent(className)
+        : `${encodeComponent(logicalId)}=${encodeComponent(className)}`
     )
   const tags: string[] = []
   let payload = ""
@@ -6141,7 +6144,7 @@ const validateWorkerTags = (
       if (tag.includes(",") || tag.includes("&")) {
         return try new InvalidWorkerTags({
           scriptName,
-          reason: `worker "${scriptName}" tag ${JSON.stringify(tag)} contains ',' or '&', which Cloudflare rejects.`,
+          reason: `worker "${scriptName}" tag ${stringifyData(tag)} contains ',' or '&', which Cloudflare rejects.`,
         })
       }
       const bytes = try Effect.sync(() => encoder.encode(tag).length)
@@ -6149,7 +6152,7 @@ const validateWorkerTags = (
         return try new InvalidWorkerTags({
           scriptName,
           reason: `worker "${scriptName}" tag ${
-            JSON.stringify(tag.slice(0, 64))
+            stringifyData(tag.slice(0, 64))
           }… is ${bytes} bytes; Cloudflare allows at most ${MAX_TAG_BYTES}.`,
         })
       }
