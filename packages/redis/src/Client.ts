@@ -196,7 +196,8 @@ const setArgs = (key: string, value: string | Uint8Array, options?: SetOptions):
 };
 
 /**
- * Read-only client over a runtime Redis URL.
+ * Read-only client over a runtime Redis URL. Building the client sends nothing.
+ * @throws {never}
  */
 export const makeRead = (url: Url): ReadClient => ({
   get: (key) => command(url, "GET", [key]).pipe(Effect.map(asNullableString)),
@@ -230,7 +231,8 @@ export const makeRead = (url: Url): ReadClient => ({
 });
 
 /**
- * Write client over a runtime Redis URL.
+ * Write client over a runtime Redis URL. Building the client sends nothing.
+ * @throws {never}
  */
 export const makeWrite = (url: Url): WriteClient => ({
   set: (key, value, options) =>
@@ -289,6 +291,8 @@ export const makeWrite = (url: Url): WriteClient => ({
  * const value = yield* cache.get("marker");
  * const echoed = yield* cache.send("ECHO", ["hi"]);
  * ```
+ *
+ * @throws {never}
  */
 export const make = (url: Url): Client => ({
   ...makeRead(url),
@@ -298,6 +302,7 @@ export const make = (url: Url): Client => ({
 });
 
 /**
- * Read + write client over a runtime Redis URL. Alias of {@link make}.
+ * Read + write client over a runtime Redis URL. Alias of {@link make}. Building the client sends nothing.
+ * @throws {never}
  */
 export const makeReadWrite = (url: Url): ReadWriteClient => make(url);

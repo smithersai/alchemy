@@ -71,6 +71,10 @@ export interface Output<A = any, Req = any> extends Pipeable {
   [Symbol.iterator](): Iterator<Effect.Effect<void, never, Req>, Accessor<A>, void>;
   bind(id: string): Effect.Effect<Effect.Effect<A>, never, RuntimeContext>;
   asEffect(): Effect.Effect<Accessor<A>, never, Req>;
+  /**
+   * The same output with its value typed `T`.
+   * @throws {never}
+   */
   as<T>(): Output<T, Req>;
 }
 
